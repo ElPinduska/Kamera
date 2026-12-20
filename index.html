@@ -476,4 +476,65 @@
     drawNoise();
     startStaticAudio(0.28);
 
-    const delayMs
+    const delayMs = Math.max(0, parseInt(bellDelaySec.value, 10) || 0) * 1000;
+    clearTimeout(bellStartTimerId);
+    bellStartTimerId = setTimeout(() => {
+      if (state === 'jammed') startBellSequence();
+    }, delayMs);
+  }
+
+  function resetJam() {
+    state = 'normal';
+    clearAllTimers();
+    cancelAnimationFrame(noiseAnim);
+    stopStaticAudio();
+    vid.classList.remove('glitch');
+    vid.style.transform = '';
+    vid.style.filter = '';
+    noiseCanvas.style.opacity = '0';
+    signalLost.style.display = 'none';
+    signalText.textContent = 'SIGNAL: ████████ 98%';
+  }
+
+  startBtn.addEventListener('click', () => {
+    const file = videoFile.files[0];
+    if (!file) {
+      alert('Nejdřív prosím vyber video soubor.');
+      return;
+    }
+    ensureAudioCtx();
+    vid.src = URL.createObjectURL(file);
+    camLabel.textContent = camName.value || 'CAM-01';
+    setup.style.display = 'none';
+    resetJam();
+    vid.play();
+
+    if (document.documentElement.requestFullscreen) {
+      document.documentElement.requestFullscreen().catch(() => {});
+    }
+
+    const ms = Math.max(1, parseInt(triggerSec.value, 10) || 10) * 1000;
+    jamTimerId = setTimeout(startDegradation, ms);
+  });
+
+  document.addEventListener('keydown', (e) => {
+    if (setup.style.display !== 'none') return;
+    if (e.code === 'Space') {
+      e.preventDefault();
+      if (state === 'normal') startDegradation();
+      else if (state === 'degrading') triggerJam();
+    } else if (e.key.toLowerCase() === 'b') {
+      if (bellActive) stopBellSequence();
+      else startBellSequence();
+    } else if (e.key.toLowerCase() === 'r') {
+      resetJam();
+    } else if (e.key === 'Escape') {
+      resetJam();
+      vid.pause();
+      setup.style.display = 'flex';
+      if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
+    }
+  });
+</script>
+</body>
+</html>
