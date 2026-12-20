@@ -103,13 +103,6 @@
     background: rgba(0,0,0,0.75);
     padding: 12px 28px;
     border: 2px solid #fff;
-    margin-bottom: 12px;
-  }
-  #signalLost p {
-    font-size: 20px;
-    background: rgba(0,0,0,0.75);
-    padding: 6px 16px;
-    color: #ff4444;
   }
 
   .glitch {
@@ -236,7 +229,6 @@
 
   <div id="signalLost">
     <h1>NO SIGNAL</h1>
-    <p>CHYBA PŘENOSU: SILNÉ RUŠENÍ SIGNÁLU</p>
   </div>
 </div>
 
@@ -258,7 +250,7 @@
   const signalLost = document.getElementById('signalLost');
   const ctx = noiseCanvas.getContext('2d');
 
-  let state = 'normal'; // 'normal' | 'degrading' | 'jammed'
+  let state = 'normal';
   let jamTimerId = null;
   let degradeIntervalId = null;
   let bellStartTimerId = null;
@@ -286,7 +278,7 @@
     }
   }
 
-  function startStaticAudio(targetGain = 0.28) {
+  function startStaticAudio(targetGain = 0.24) {
     ensureAudioCtx();
     stopStaticAudio();
     const bufferSize = audioCtx.sampleRate * 2;
@@ -326,26 +318,42 @@
     }
   }
 
+  // Ježíškovský zvoneček – jemné cinkání s mírným třepotem a dozvukem
   function playBellRing() {
     if (!audioCtx || !bellActive) return;
     const now = audioCtx.currentTime;
-    const partials = [1318.5, 2093.0, 2793.8, 3520.0];
-    partials.forEach((freq, idx) => {
+    const jitter = 0.97 + Math.random() * 0.06;
+    const partials = [
+      { f: 1760 * jitter, a: 0.14, d: 0.95, t: 'sine' },
+      { f: 2349 * jitter, a: 0.09, d: 0.72, t: 'sine' },
+      { f: 3136 * jitter, a: 0.06, d: 0.55, t: 'triangle' },
+      { f: 4186 * jitter, a: 0.035, d: 0.35, t: 'sine' }
+    ];
+
+    const tremolo = audioCtx.createOscillator();
+    const tremoloGain = audioCtx.createGain();
+    tremolo.frequency.setValueAtTime(11 + Math.random() * 3, now);
+    tremoloGain.gain.setValueAtTime(0.28, now);
+    tremolo.connect(tremoloGain);
+    tremolo.start(now);
+    tremolo.stop(now + 1.0);
+
+    partials.forEach((p) => {
       const osc = audioCtx.createOscillator();
       const gain = audioCtx.createGain();
-      osc.type = idx === 0 ? 'triangle' : 'sine';
-      osc.frequency.setValueAtTime(freq, now);
-      osc.frequency.exponentialRampToValueAtTime(freq * 0.992, now + 0.55);
+      osc.type = p.t;
+      osc.frequency.setValueAtTime(p.f, now);
+      osc.frequency.exponentialRampToValueAtTime(p.f * 0.996, now + p.d);
 
-      const amp = 0.22 / (idx + 1);
       gain.gain.setValueAtTime(0.0001, now);
-      gain.gain.linearRampToValueAtTime(amp, now + 0.012);
-      gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.65);
+      gain.gain.linearRampToValueAtTime(p.a, now + 0.008);
+      tremoloGain.connect(gain.gain);
+      gain.gain.exponentialRampToValueAtTime(0.0001, now + p.d);
 
       osc.connect(gain);
       gain.connect(audioCtx.destination);
       osc.start(now);
-      osc.stop(now + 0.7);
+      osc.stop(now + p.d + 0.05);
     });
   }
 
@@ -358,7 +366,7 @@
     playBellRing();
     bellLoopTimerId = setInterval(() => {
       if (bellActive) playBellRing();
-    }, 360);
+    }, 170);
 
     bellStopTimerId = setTimeout(() => {
       stopBellSequence();
@@ -427,16 +435,13 @@
       const elapsed = (performance.now() - startTime) / 1000;
       const progress = Math.min(1, elapsed / durationSec);
 
-      // Kolísání procent směrem dolů
       const jitter = (Math.random() - 0.5) * 14 * (1 - progress * 0.4);
       const pct = Math.max(4, (1 - progress) * 92 + jitter);
       signalText.textContent = formatSignalBar(pct);
 
-      // Postupné zrnění a šum
       noiseCanvas.style.opacity = (0.12 + progress * 0.65 + Math.random() * 0.12).toFixed(2);
-      setStaticGain(0.02 + progress * progress * 0.22);
+      setStaticGain(0.02 + progress * progress * 0.2);
 
-      // Občasné škubnutí a rozpad obrazu
       if (Math.random() < 0.25 + progress * 0.55) {
         const dx = (Math.random() - 0.5) * (12 + progress * 36);
         const dy = (Math.random() - 0.5) * (4 + progress * 14);
@@ -474,7 +479,7 @@
     signalText.textContent = 'SIGNAL: ░░░░░░░░ 0%';
     signalLost.style.display = 'flex';
     drawNoise();
-    startStaticAudio(0.28);
+    startStaticAudio(0.24);
 
     const delayMs = Math.max(0, parseInt(bellDelaySec.value, 10) || 0) * 1000;
     clearTimeout(bellStartTimerId);
