@@ -91,6 +91,14 @@
     0%, 49% { opacity: 1; }
     50%, 100% { opacity: 0.15; }
   }
+  .save-badge {
+    font-size: 13px;
+    padding: 2px 8px;
+    border: 1px solid rgba(255,255,255,0.5);
+    border-radius: 4px;
+    background: rgba(0,0,0,0.55);
+    display: none;
+  }
 
   #signalLost {
     position: absolute;
@@ -158,7 +166,7 @@
     gap: 8px;
     font-size: 13px;
     color: #ccc;
-    margin-bottom: 12px;
+    margin-bottom: 10px;
   }
   button {
     width: 100%;
@@ -252,6 +260,14 @@
       <input type="checkbox" id="ringOnReveal">
       <label for="ringOnReveal">Zazvonit zvonečkem znovu při odhalení dárků</label>
     </div>
+    <div class="check-row">
+      <input type="checkbox" id="recordEnabled" checked>
+      <label for="recordEnabled">Nahrávat přenos a uložit záznam do zařízení</label>
+    </div>
+    <div class="check-row">
+      <input type="checkbox" id="autoSaveAfterReveal" checked>
+      <label for="autoSaveAfterReveal">Uložit záznam automaticky 4 s po odhalení dárků</label>
+    </div>
 
     <button id="startBtn">Spustit "živý" přenos</button>
     <div class="hint">
@@ -259,8 +275,9 @@
       • <b>Mezerník</b> – okamžitě spustí rušení / ztrátu signálu<br>
       • <b>N</b> – okamžitě spustit zatřepání a odzrnění dárků<br>
       • <b>B</b> – ručně spustit/zastavit zvoneček<br>
+      • <b>S</b> – ukončit a stáhnout nahraný záznam<br>
       • <b>R</b> – obnovit původní scénu<br>
-      • <b>Esc</b> – zpět do nastavení
+      • <b>Esc</b> – zpět do nastavení (a uloží záznam, pokud běží)
     </div>
   </div>
 </div>
@@ -274,7 +291,10 @@
 
   <div id="hud">
     <div class="hud-row">
-      <div class="rec"><div class="rec-dot"></div> REC &nbsp;•&nbsp; <span id="camLabel">CAM-01 OBÝVÁK</span></div>
+      <div class="rec">
+        <div class="rec-dot"></div> REC &nbsp;•&nbsp; <span id="camLabel">CAM-01 OBÝVÁK</span>
+        <span class="save-badge" id="saveBadge">SAVE</span>
+      </div>
       <div id="clock">24.12.2026 17:00:00</div>
     </div>
     <div class="hud-row" style="font-size: 15px; opacity: 0.85;">
@@ -288,7 +308,7 @@
   </div>
 </div>
 
-<audio id="bellAudio" preload="auto"></audio>
+<audio id="bellAudio" preload="auto" crossorigin="anonymous"></audio>
 
 <script>
   const $ = (id) => document.getElementById(id);
@@ -310,6 +330,8 @@
   const revealDelaySec = $('revealDelaySec');
   const revealSec = $('revealSec');
   const ringOnReveal = $('ringOnReveal');
+  const recordEnabled = $('recordEnabled');
+  const autoSaveAfterReveal = $('autoSaveAfterReveal');
   const startBtn = $('startBtn');
 
   const vid = $('vid');
@@ -317,6 +339,7 @@
   const photoAfter = $('photoAfter');
   const bellAudio = $('bellAudio');
   const camLabel = $('camLabel');
+  const saveBadge = $('saveBadge');
   const modeLabel = $('modeLabel');
   const clock = $('clock');
   const signalText = $('signalText');
@@ -329,6 +352,7 @@
   let state = 'normal';
   let usePhotoBefore = false;
   let hasPhotoAfter = false;
+  let flashOpacity = 0;
 
   let jamTimerId = null;
   let degradeIntervalId = null;
@@ -336,8 +360,11 @@
   let bellStopTimerId = null;
   let revealTimerId = null;
   let revealIntervalId = null;
+  let autoSaveTimerId = null;
 
   let audioCtx = null;
+  let audioDest = null;
+  let bellSourceNode = null;
   let noiseNode = null;
   let noiseGain = null;
   let bellActive = false;
@@ -347,6 +374,15 @@
 
   let beforeDataUrl = null;
   let afterDataUrl = null;
+
+  // Záznam (canvas + audio -> MediaRecorder)
+  let recordCanvas = null;
+  let recordCtx = null;
+  let recordRafId = null;
+  let mediaRecorder = null;
+  let recordedChunks = [];
+  let recordMimeType = '';
+  let isRecording = false;
 
   function setObjectUrl(current, file) {
     if (current) URL.revokeObjectURL(current);
@@ -435,6 +471,12 @@
   function ensureAudioCtx() {
     if (!audioCtx) {
       audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+      audioDest = audioCtx.createMediaStreamDestination();
+      try {
+        bellSourceNode = audioCtx.createMediaElementSource(bellAudio);
+        bellSourceNode.connect(audioCtx.destination);
+        bellSourceNode.connect(audioDest);
+      } catch (_) {}
     }
     if (audioCtx.state === 'suspended') {
       audioCtx.resume().catch(() => {});
@@ -460,6 +502,7 @@
 
     noiseNode.connect(noiseGain);
     noiseGain.connect(audioCtx.destination);
+    if (audioDest) noiseGain.connect(audioDest);
     noiseNode.start();
   }
 
@@ -483,6 +526,7 @@
 
   function startBellSequence() {
     stopBellSequence();
+    ensureAudioCtx();
     bellActive = true;
     const durationMs = Math.max(1, parseInt(bellDurationSec.value, 10) || 10) * 1000;
 
@@ -510,21 +554,31 @@
     clearTimeout(bellStartTimerId);
     clearTimeout(revealTimerId);
     clearInterval(revealIntervalId);
+    clearTimeout(autoSaveTimerId);
     jamTimerId = null;
     degradeIntervalId = null;
     bellStartTimerId = null;
     revealTimerId = null;
     revealIntervalId = null;
+    autoSaveTimerId = null;
     stopBellSequence();
   }
 
   function triggerFlash(durationSec = 0.45) {
+    flashOpacity = 1;
     flash.style.transition = 'none';
     flash.style.opacity = '1';
     requestAnimationFrame(() => {
       flash.style.transition = `opacity ${durationSec}s ease-out`;
       flash.style.opacity = '0';
     });
+    const start = performance.now();
+    const fade = () => {
+      const p = Math.min(1, (performance.now() - start) / (durationSec * 1000));
+      flashOpacity = 1 - p;
+      if (p < 1) requestAnimationFrame(fade);
+    };
+    requestAnimationFrame(fade);
   }
 
   function resizeCanvas() {
@@ -558,6 +612,168 @@
 
   function activeBeforeEl() {
     return usePhotoBefore ? photoBefore : vid;
+  }
+
+  // --- Nahrávání scény do souboru ---
+  function pickMimeType() {
+    const candidates = [
+      'video/webm;codecs=vp9,opus',
+      'video/webm;codecs=vp8,opus',
+      'video/webm',
+      'video/mp4'
+    ];
+    if (typeof MediaRecorder === 'undefined') return '';
+    for (const m of candidates) {
+      if (MediaRecorder.isTypeSupported(m)) return m;
+    }
+    return '';
+  }
+
+  function drawCover(targetCtx, el, cw, ch) {
+    const sw = el.videoWidth || el.naturalWidth;
+    const sh = el.videoHeight || el.naturalHeight;
+    if (!sw || !sh) return;
+    const scale = Math.max(cw / sw, ch / sh);
+    const dw = sw * scale;
+    const dh = sh * scale;
+    const dx = (cw - dw) / 2;
+    const dy = (ch - dh) / 2;
+    targetCtx.drawImage(el, dx, dy, dw, dh);
+  }
+
+  function renderRecordFrame() {
+    if (!isRecording || !recordCtx) return;
+    const cw = recordCanvas.width;
+    const ch = recordCanvas.height;
+
+    recordCtx.fillStyle = '#000';
+    recordCtx.fillRect(0, 0, cw, ch);
+
+    if (state === 'normal' || state === 'degrading') {
+      const el = activeBeforeEl();
+      if (el && el.style.display !== 'none') {
+        recordCtx.save();
+        const t = el.style.transform || '';
+        const m = t.match(/translate\(([-\d.]+)px,\s*([-\d.]+)px\)/);
+        if (m) recordCtx.translate(parseFloat(m[1]) || 0, parseFloat(m[2]) || 0);
+        drawCover(recordCtx, el, cw, ch);
+        recordCtx.restore();
+      }
+    }
+
+    if (state === 'revealing' || state === 'revealed') {
+      const op = parseFloat(photoAfter.style.opacity || '1');
+      if (photoAfter.style.display !== 'none' && op > 0) {
+        recordCtx.save();
+        recordCtx.globalAlpha = Math.max(0, Math.min(1, op));
+        const t = photoAfter.style.transform || '';
+        const m = t.match(/translate\(([-\d.]+)px,\s*([-\d.]+)px\)/);
+        if (m) recordCtx.translate(parseFloat(m[1]) || 0, parseFloat(m[2]) || 0);
+        drawCover(recordCtx, photoAfter, cw, ch);
+        recordCtx.restore();
+      }
+    }
+
+    const nOp = parseFloat(noiseCanvas.style.opacity || '0');
+    if (nOp > 0.01) {
+      recordCtx.save();
+      recordCtx.globalAlpha = Math.min(1, nOp);
+      recordCtx.globalCompositeOperation = noiseCanvas.style.mixBlendMode === 'normal' ? 'source-over' : 'lighter';
+      recordCtx.drawImage(noiseCanvas, 0, 0, cw, ch);
+      recordCtx.restore();
+    }
+
+    if (signalLost.style.display === 'flex') {
+      recordCtx.fillStyle = 'rgba(0,0,0,0.72)';
+      recordCtx.fillRect(cw * 0.25, ch * 0.44, cw * 0.5, ch * 0.12);
+      recordCtx.strokeStyle = '#fff';
+      recordCtx.lineWidth = 3;
+      recordCtx.strokeRect(cw * 0.25, ch * 0.44, cw * 0.5, ch * 0.12);
+      recordCtx.fillStyle = '#fff';
+      recordCtx.font = 'bold 48px "Courier New", monospace';
+      recordCtx.textAlign = 'center';
+      recordCtx.textBaseline = 'middle';
+      recordCtx.fillText('NO SIGNAL', cw / 2, ch / 2);
+    }
+
+    if (flashOpacity > 0.01) {
+      recordCtx.fillStyle = `rgba(255,255,255,${flashOpacity.toFixed(2)})`;
+      recordCtx.fillRect(0, 0, cw, ch);
+    }
+
+    // Jednoduchý HUD do záznamu
+    recordCtx.fillStyle = '#fff';
+    recordCtx.font = 'bold 24px "Courier New", monospace';
+    recordCtx.textAlign = 'left';
+    recordCtx.textBaseline = 'top';
+    recordCtx.fillText(`REC • ${camLabel.textContent}`, 32, 26);
+    recordCtx.textAlign = 'right';
+    recordCtx.fillText(clock.textContent, cw - 32, 26);
+    recordCtx.font = '18px "Courier New", monospace';
+    recordCtx.textAlign = 'right';
+    recordCtx.fillText(signalText.textContent, cw - 32, ch - 44);
+
+    recordRafId = requestAnimationFrame(renderRecordFrame);
+  }
+
+  function startRecording() {
+    if (isRecording || !recordEnabled.checked) return;
+    if (!recordCanvas) {
+      recordCanvas = document.createElement('canvas');
+      recordCanvas.width = 1280;
+      recordCanvas.height = 720;
+      recordCtx = recordCanvas.getContext('2d');
+    }
+    const stream = recordCanvas.captureStream(25);
+    if (audioDest && audioDest.stream) {
+      for (const track of audioDest.stream.getAudioTracks()) {
+        stream.addTrack(track);
+      }
+    }
+    recordMimeType = pickMimeType();
+    recordedChunks = [];
+    try {
+      mediaRecorder = recordMimeType
+        ? new MediaRecorder(stream, { mimeType: recordMimeType })
+        : new MediaRecorder(stream);
+    } catch (_) {
+      return;
+    }
+
+    mediaRecorder.ondataavailable = (ev) => {
+      if (ev.data && ev.data.size > 0) recordedChunks.push(ev.data);
+    };
+    mediaRecorder.onstop = () => {
+      if (!recordedChunks.length) return;
+      const ext = recordMimeType.includes('mp4') ? 'mp4' : 'webm';
+      const blob = new Blob(recordedChunks, { type: recordMimeType || 'video/webm' });
+      const url = URL.createObjectURL(blob);
+      const stamp = new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-');
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `jezisek-cam-${stamp}.${ext}`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 4000);
+    };
+
+    mediaRecorder.start(1000);
+    isRecording = true;
+    saveBadge.style.display = 'inline-block';
+    renderRecordFrame();
+  }
+
+  function stopAndSaveRecording() {
+    if (!isRecording) return;
+    isRecording = false;
+    saveBadge.style.display = 'none';
+    cancelAnimationFrame(recordRafId);
+    try {
+      if (mediaRecorder && mediaRecorder.state !== 'inactive') {
+        mediaRecorder.stop();
+      }
+    } catch (_) {}
   }
 
   function startDegradation() {
@@ -707,6 +923,12 @@
     photoAfter.style.transform = '';
     photoAfter.style.filter = 'contrast(1.05) saturate(0.95)';
     signalText.textContent = 'SIGNAL: ████████ 98%';
+
+    if (isRecording && autoSaveAfterReveal.checked) {
+      autoSaveTimerId = setTimeout(() => {
+        stopAndSaveRecording();
+      }, 4000);
+    }
   }
 
   function resetJam() {
@@ -758,12 +980,8 @@
       ensureAudioCtx();
       if (!customBellUrl) bellAudio.src = 'zvonek.mp3';
 
-      if (fBefore && !beforeDataUrl) {
-        beforeDataUrl = await readFileAsDataUrl(fBefore);
-      }
-      if (fAfter && !afterDataUrl) {
-        afterDataUrl = await readFileAsDataUrl(fAfter);
-      }
+      if (fBefore && !beforeDataUrl) beforeDataUrl = await readFileAsDataUrl(fBefore);
+      if (fAfter && !afterDataUrl) afterDataUrl = await readFileAsDataUrl(fAfter);
 
       usePhotoBefore = Boolean(beforeDataUrl);
       hasPhotoAfter = Boolean(afterDataUrl);
@@ -794,6 +1012,10 @@
       setup.style.display = 'none';
       resetJam();
 
+      if (recordEnabled.checked) {
+        startRecording();
+      }
+
       if (document.documentElement.requestFullscreen) {
         document.documentElement.requestFullscreen().catch(() => {});
       }
@@ -819,11 +1041,15 @@
     } else if (k === 'b') {
       if (bellActive) stopBellSequence();
       else startBellSequence();
+    } else if (k === 's') {
+      if (isRecording) stopAndSaveRecording();
+      else startRecording();
     } else if (k === 'r') {
       resetJam();
       const ms = Math.max(1, parseInt(triggerSec.value, 10) || 10) * 1000;
       jamTimerId = setTimeout(startDegradation, ms);
     } else if (e.key === 'Escape') {
+      stopAndSaveRecording();
       resetJam();
       vid.pause();
       setup.style.display = 'flex';
