@@ -196,10 +196,12 @@
     <div class="field">
       <label>1a. Fotka PŘED dárky (doporučeno):</label>
       <input type="file" id="photoBeforeFile" accept="image/*">
+      <div class="status-note" id="beforeStatus">Nevybráno</div>
     </div>
     <div class="field">
       <label>1b. Fotka PO dárkách (odhalení po zvonečku):</label>
       <input type="file" id="photoAfterFile" accept="image/*">
+      <div class="status-note" id="afterStatus">Nevybráno</div>
     </div>
     <div class="field">
       <label>1c. Alternativně video PŘED dárky (MP4/WEBM, volitelné):</label>
@@ -294,6 +296,8 @@
   const setup = $('setup');
   const photoBeforeFile = $('photoBeforeFile');
   const photoAfterFile = $('photoAfterFile');
+  const beforeStatus = $('beforeStatus');
+  const afterStatus = $('afterStatus');
   const videoFile = $('videoFile');
   const bellFile = $('bellFile');
   const bellStatus = $('bellStatus');
@@ -339,67 +343,75 @@
   let bellActive = false;
   let noiseAnim = null;
   let customBellUrl = null;
-  let beforeUrl = null;
-  let afterUrl = null;
   let videoUrl = null;
+
+  let beforeDataUrl = null;
+  let afterDataUrl = null;
 
   function setObjectUrl(current, file) {
     if (current) URL.revokeObjectURL(current);
     return file ? URL.createObjectURL(file) : null;
   }
 
-  function fileToDataUrl(file) {
+  function readFileAsDataUrl(file) {
     return new Promise((resolve, reject) => {
       const reader = new FileReader();
       reader.onload = () => resolve(String(reader.result || ''));
-      reader.onerror = () => reject(new Error('FileReader error'));
+      reader.onerror = () => reject(new Error('filereader-error'));
       reader.readAsDataURL(file);
     });
   }
 
-  function loadUrlIntoImg(imgEl, url, timeoutMs = 10000) {
+  function applySrcToImg(imgEl, src, timeoutMs = 8000) {
     return new Promise((resolve) => {
-      let doneFlag = false;
-      const finish = (result) => {
-        if (doneFlag) return;
-        doneFlag = true;
+      let done = false;
+      const finish = (ok) => {
+        if (done) return;
+        done = true;
         clearTimeout(timer);
         imgEl.onload = null;
         imgEl.onerror = null;
-        resolve(result);
+        resolve(ok);
       };
 
       const timer = setTimeout(() => {
-        finish({ ok: imgEl.complete && imgEl.naturalWidth > 0, reason: 'timeout' });
+        finish(imgEl.complete && imgEl.naturalWidth > 0);
       }, timeoutMs);
 
-      imgEl.onload = () => {
-        finish({ ok: imgEl.naturalWidth > 0, reason: imgEl.naturalWidth ? 'ok' : 'zero-width' });
-      };
-      imgEl.onerror = () => finish({ ok: false, reason: 'onerror' });
+      imgEl.onload = () => finish(imgEl.naturalWidth > 0);
+      imgEl.onerror = () => finish(false);
 
-      imgEl.src = url;
+      imgEl.src = src;
       if (imgEl.complete && imgEl.naturalWidth > 0) {
-        finish({ ok: true, reason: 'cached' });
+        finish(true);
       }
     });
   }
 
-  async function loadFileIntoImg(imgEl, file, currentBlobUrl) {
-    // 1. Pokus přes blob URL
-    const blobResult = await loadUrlIntoImg(imgEl, currentBlobUrl);
-    if (blobResult.ok) return { ok: true, reason: blobResult.reason };
-
-    // 2. Fallback přes DataURL (řeší občasné mobilní výpadky blob: URL)
+  async function handlePhotoInput(inputEl, statusEl, setter) {
+    const f = inputEl.files[0];
+    if (!f) {
+      setter(null);
+      statusEl.textContent = 'Nevybráno';
+      return;
+    }
+    statusEl.textContent = `Načítám ${f.name}...`;
     try {
-      const dataUrl = await fileToDataUrl(file);
-      const dataResult = await loadUrlIntoImg(imgEl, dataUrl);
-      if (dataResult.ok) return { ok: true, reason: 'dataurl' };
-      return { ok: false, reason: `blob:${blobResult.reason}, data:${dataResult.reason}` };
+      const dataUrl = await readFileAsDataUrl(f);
+      setter(dataUrl);
+      statusEl.textContent = `Připraveno: ${f.name}`;
     } catch (_) {
-      return { ok: false, reason: `blob:${blobResult.reason}` };
+      setter(null);
+      statusEl.textContent = `Chyba čtení: ${f.name}`;
     }
   }
+
+  photoBeforeFile.addEventListener('change', () => {
+    handlePhotoInput(photoBeforeFile, beforeStatus, (v) => { beforeDataUrl = v; });
+  });
+  photoAfterFile.addEventListener('change', () => {
+    handlePhotoInput(photoAfterFile, afterStatus, (v) => { afterDataUrl = v; });
+  });
 
   bellFile.addEventListener('change', () => {
     const f = bellFile.files[0];
@@ -627,9 +639,8 @@
   async function startRevealSequence() {
     if (!hasPhotoAfter) return;
 
-    const fAfter = photoAfterFile.files[0];
-    if (fAfter && (!photoAfter.complete || photoAfter.naturalWidth === 0)) {
-      await loadFileIntoImg(photoAfter, fAfter, afterUrl);
+    if (afterDataUrl && (!photoAfter.complete || photoAfter.naturalWidth === 0)) {
+      await applySrcToImg(photoAfter, afterDataUrl);
     }
 
     state = 'revealing';
@@ -734,43 +745,47 @@
     const fAfter = photoAfterFile.files[0];
     const fVideo = videoFile.files[0];
 
-    if (!fBefore && !fVideo) {
+    if (!fBefore && !beforeDataUrl && !fVideo) {
       alert('Vyber prosím fotku PŘED dárky (nebo alternativně video).');
       return;
     }
 
     startBtn.disabled = true;
     const origBtnText = startBtn.textContent;
-    startBtn.textContent = 'Načítám snímky...';
+    startBtn.textContent = 'Spouštím...';
 
     try {
       ensureAudioCtx();
       if (!customBellUrl) bellAudio.src = 'zvonek.mp3';
 
-      beforeUrl = setObjectUrl(beforeUrl, fBefore);
-      afterUrl = setObjectUrl(afterUrl, fAfter);
-      videoUrl = setObjectUrl(videoUrl, fVideo);
+      if (fBefore && !beforeDataUrl) {
+        beforeDataUrl = await readFileAsDataUrl(fBefore);
+      }
+      if (fAfter && !afterDataUrl) {
+        afterDataUrl = await readFileAsDataUrl(fAfter);
+      }
 
-      usePhotoBefore = Boolean(fBefore);
-      hasPhotoAfter = Boolean(fAfter);
+      usePhotoBefore = Boolean(beforeDataUrl);
+      hasPhotoAfter = Boolean(afterDataUrl);
 
       if (usePhotoBefore) {
-        const resBefore = await loadFileIntoImg(photoBefore, fBefore, beforeUrl);
-        if (!resBefore.ok) {
-          alert(`Fotku PŘED dárky se nepodařilo načíst (${resBefore.reason}).`);
+        const okBefore = await applySrcToImg(photoBefore, beforeDataUrl);
+        if (!okBefore) {
+          alert('Fotku PŘED dárky se nepodařilo zobrazit.');
           return;
         }
         modeLabel.textContent = 'PHOTO CAM • 1080p';
       } else {
+        videoUrl = setObjectUrl(videoUrl, fVideo);
         vid.src = videoUrl;
         vid.muted = muteVideo.checked;
         modeLabel.textContent = '1080p • 30 FPS';
       }
 
       if (hasPhotoAfter) {
-        const resAfter = await loadFileIntoImg(photoAfter, fAfter, afterUrl);
-        if (!resAfter.ok) {
-          alert(`Fotku PO dárkách se nepodařilo načíst (${resAfter.reason}).`);
+        const okAfter = await applySrcToImg(photoAfter, afterDataUrl);
+        if (!okAfter) {
+          alert('Fotku PO dárkách se nepodařilo zobrazit.');
           return;
         }
       }
