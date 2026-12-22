@@ -28,6 +28,7 @@
     height: 100%;
     object-fit: cover;
     filter: contrast(1.05) saturate(0.9);
+    will-change: transform, filter, opacity;
   }
   #vid { display: none; z-index: 1; }
   #photoBefore { display: none; z-index: 2; }
@@ -42,6 +43,7 @@
     pointer-events: none;
     z-index: 20;
     mix-blend-mode: screen;
+    will-change: opacity;
   }
 
   #flash {
@@ -171,6 +173,7 @@
     margin-top: 6px;
   }
   button:hover { background: #1d4ed8; }
+  button:disabled { opacity: 0.6; cursor: wait; }
   .hint {
     margin-top: 14px;
     font-size: 12px;
@@ -343,6 +346,46 @@
   function setObjectUrl(current, file) {
     if (current) URL.revokeObjectURL(current);
     return file ? URL.createObjectURL(file) : null;
+  }
+
+  function loadImageSafe(imgEl, url, timeoutMs = 12000) {
+    return new Promise((resolve) => {
+      let settled = false;
+      const done = (ok) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        imgEl.onload = null;
+        imgEl.onerror = null;
+        resolve(ok);
+      };
+
+      const timer = setTimeout(() => {
+        done(imgEl.complete && imgEl.naturalWidth > 0);
+      }, timeoutMs);
+
+      imgEl.decoding = 'async';
+      imgEl.onload = async () => {
+        if (!imgEl.naturalWidth) {
+          done(false);
+          return;
+        }
+        if (typeof imgEl.decode === 'function') {
+          try {
+            await imgEl.decode();
+          } catch (_) {
+            // Na některých mobilech decode() selže i u platného obrázku; naturalWidth je stále OK
+          }
+        }
+        done(imgEl.naturalWidth > 0);
+      };
+      imgEl.onerror = () => done(false);
+
+      imgEl.src = url;
+      if (imgEl.complete && imgEl.naturalWidth > 0) {
+        done(true);
+      }
+    });
   }
 
   bellFile.addEventListener('change', () => {
@@ -568,8 +611,14 @@
     }
   }
 
-  function startRevealSequence() {
+  async function startRevealSequence() {
     if (!hasPhotoAfter) return;
+
+    if (afterUrl && (!photoAfter.complete || photoAfter.naturalWidth === 0)) {
+      const ok = await loadImageSafe(photoAfter, afterUrl, 5000);
+      if (!ok) return;
+    }
+
     state = 'revealing';
     clearTimeout(bellStartTimerId);
     clearTimeout(revealTimerId);
@@ -593,14 +642,12 @@
 
     revealIntervalId = setInterval(() => {
       const elapsed = (performance.now() - startTime) / 1000;
-      const p = Math.min(1, elapsed / durationSec); // 0 -> 1 (odzrnění)
+      const p = Math.min(1, elapsed / durationSec);
       const inv = 1 - p;
 
-      // Postupné náběh fotky s dárky a odzrňování
       photoAfter.style.opacity = Math.min(1, p * 1.35).toFixed(2);
       noiseCanvas.style.opacity = Math.max(0, inv * inv * 0.95).toFixed(2);
 
-      // Úvodní zatřepání se postupně uklidní
       if (p < 0.75) {
         const shakeAmp = (1 - p / 0.75) * 24;
         const dx = (Math.random() - 0.5) * shakeAmp;
@@ -611,10 +658,10 @@
         photoAfter.style.transform = '';
       }
 
-      const blurPx = (inv * 7).toFixed(1);
-      const contrast = (1.6 - inv * 0.55).toFixed(2);
-      const sat = (0.2 + p * 0.75).toFixed(2);
-      photoAfter.style.filter = `blur(${blurPx}px) contrast(${contrast}) saturate(${sat})`;
+      const contrast = (1.55 - inv * 0.5).toFixed(2);
+      const sat = (0.25 + p * 0.7).toFixed(2);
+      const bright = (1 + inv * 0.25).toFixed(2);
+      photoAfter.style.filter = `contrast(${contrast}) saturate(${sat}) brightness(${bright})`;
 
       const pct = Math.round(p * 98);
       signalText.textContent = formatSignalBar(pct);
@@ -669,7 +716,7 @@
     }
   }
 
-  startBtn.addEventListener('click', () => {
+  startBtn.addEventListener('click', async () => {
     const fBefore = photoBeforeFile.files[0];
     const fAfter = photoAfterFile.files[0];
     const fVideo = videoFile.files[0];
@@ -679,39 +726,56 @@
       return;
     }
 
-    ensureAudioCtx();
-    if (!customBellUrl) bellAudio.src = 'zvonek.mp3';
+    startBtn.disabled = true;
+    const origBtnText = startBtn.textContent;
+    startBtn.textContent = 'Načítám snímky...';
 
-    beforeUrl = setObjectUrl(beforeUrl, fBefore);
-    afterUrl = setObjectUrl(afterUrl, fAfter);
-    videoUrl = setObjectUrl(videoUrl, fVideo);
+    try {
+      ensureAudioCtx();
+      if (!customBellUrl) bellAudio.src = 'zvonek.mp3';
 
-    usePhotoBefore = Boolean(fBefore);
-    hasPhotoAfter = Boolean(fAfter);
+      beforeUrl = setObjectUrl(beforeUrl, fBefore);
+      afterUrl = setObjectUrl(afterUrl, fAfter);
+      videoUrl = setObjectUrl(videoUrl, fVideo);
 
-    if (usePhotoBefore) {
-      photoBefore.src = beforeUrl;
-      modeLabel.textContent = 'PHOTO CAM • 1080p';
-    } else {
-      vid.src = videoUrl;
-      vid.muted = muteVideo.checked;
-      modeLabel.textContent = '1080p • 30 FPS';
+      usePhotoBefore = Boolean(fBefore);
+      hasPhotoAfter = Boolean(fAfter);
+
+      if (usePhotoBefore) {
+        const okBefore = await loadImageSafe(photoBefore, beforeUrl);
+        if (!okBefore) {
+          alert('Fotku PŘED dárky se na mobilu nepodařilo načíst. Zkuste běžné JPG nebo menší rozlišení.');
+          return;
+        }
+        modeLabel.textContent = 'PHOTO CAM • 1080p';
+      } else {
+        vid.src = videoUrl;
+        vid.muted = muteVideo.checked;
+        modeLabel.textContent = '1080p • 30 FPS';
+      }
+
+      if (hasPhotoAfter) {
+        const okAfter = await loadImageSafe(photoAfter, afterUrl);
+        if (!okAfter) {
+          alert('Fotku PO dárkách se na mobilu nepodařilo načíst. Zkuste běžné JPG nebo menší rozlišení.');
+          return;
+        }
+      }
+
+      camLabel.textContent = camName.value || 'CAM-01';
+      setup.style.display = 'none';
+      resetJam();
+
+      if (document.documentElement.requestFullscreen) {
+        document.documentElement.requestFullscreen().catch(() => {});
+      }
+
+      const ms = Math.max(1, parseInt(triggerSec.value, 10) || 10) * 1000;
+      jamTimerId = setTimeout(startDegradation, ms);
+    } finally {
+      startBtn.disabled = false;
+      startBtn.textContent = origBtnText;
     }
-
-    if (hasPhotoAfter) {
-      photoAfter.src = afterUrl;
-    }
-
-    camLabel.textContent = camName.value || 'CAM-01';
-    setup.style.display = 'none';
-    resetJam();
-
-    if (document.documentElement.requestFullscreen) {
-      document.documentElement.requestFullscreen().catch(() => {});
-    }
-
-    const ms = Math.max(1, parseInt(triggerSec.value, 10) || 10) * 1000;
-    jamTimerId = setTimeout(startDegradation, ms);
   });
 
   document.addEventListener('keydown', (e) => {
