@@ -348,44 +348,57 @@
     return file ? URL.createObjectURL(file) : null;
   }
 
-  function loadImageSafe(imgEl, url, timeoutMs = 12000) {
+  function fileToDataUrl(file) {
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(String(reader.result || ''));
+      reader.onerror = () => reject(new Error('FileReader error'));
+      reader.readAsDataURL(file);
+    });
+  }
+
+  function loadUrlIntoImg(imgEl, url, timeoutMs = 10000) {
     return new Promise((resolve) => {
-      let settled = false;
-      const done = (ok) => {
-        if (settled) return;
-        settled = true;
+      let doneFlag = false;
+      const finish = (result) => {
+        if (doneFlag) return;
+        doneFlag = true;
         clearTimeout(timer);
         imgEl.onload = null;
         imgEl.onerror = null;
-        resolve(ok);
+        resolve(result);
       };
 
       const timer = setTimeout(() => {
-        done(imgEl.complete && imgEl.naturalWidth > 0);
+        finish({ ok: imgEl.complete && imgEl.naturalWidth > 0, reason: 'timeout' });
       }, timeoutMs);
 
-      imgEl.decoding = 'async';
-      imgEl.onload = async () => {
-        if (!imgEl.naturalWidth) {
-          done(false);
-          return;
-        }
-        if (typeof imgEl.decode === 'function') {
-          try {
-            await imgEl.decode();
-          } catch (_) {
-            // Na některých mobilech decode() selže i u platného obrázku; naturalWidth je stále OK
-          }
-        }
-        done(imgEl.naturalWidth > 0);
+      imgEl.onload = () => {
+        finish({ ok: imgEl.naturalWidth > 0, reason: imgEl.naturalWidth ? 'ok' : 'zero-width' });
       };
-      imgEl.onerror = () => done(false);
+      imgEl.onerror = () => finish({ ok: false, reason: 'onerror' });
 
       imgEl.src = url;
       if (imgEl.complete && imgEl.naturalWidth > 0) {
-        done(true);
+        finish({ ok: true, reason: 'cached' });
       }
     });
+  }
+
+  async function loadFileIntoImg(imgEl, file, currentBlobUrl) {
+    // 1. Pokus přes blob URL
+    const blobResult = await loadUrlIntoImg(imgEl, currentBlobUrl);
+    if (blobResult.ok) return { ok: true, reason: blobResult.reason };
+
+    // 2. Fallback přes DataURL (řeší občasné mobilní výpadky blob: URL)
+    try {
+      const dataUrl = await fileToDataUrl(file);
+      const dataResult = await loadUrlIntoImg(imgEl, dataUrl);
+      if (dataResult.ok) return { ok: true, reason: 'dataurl' };
+      return { ok: false, reason: `blob:${blobResult.reason}, data:${dataResult.reason}` };
+    } catch (_) {
+      return { ok: false, reason: `blob:${blobResult.reason}` };
+    }
   }
 
   bellFile.addEventListener('change', () => {
@@ -614,9 +627,9 @@
   async function startRevealSequence() {
     if (!hasPhotoAfter) return;
 
-    if (afterUrl && (!photoAfter.complete || photoAfter.naturalWidth === 0)) {
-      const ok = await loadImageSafe(photoAfter, afterUrl, 5000);
-      if (!ok) return;
+    const fAfter = photoAfterFile.files[0];
+    if (fAfter && (!photoAfter.complete || photoAfter.naturalWidth === 0)) {
+      await loadFileIntoImg(photoAfter, fAfter, afterUrl);
     }
 
     state = 'revealing';
@@ -742,9 +755,9 @@
       hasPhotoAfter = Boolean(fAfter);
 
       if (usePhotoBefore) {
-        const okBefore = await loadImageSafe(photoBefore, beforeUrl);
-        if (!okBefore) {
-          alert('Fotku PŘED dárky se na mobilu nepodařilo načíst. Zkuste běžné JPG nebo menší rozlišení.');
+        const resBefore = await loadFileIntoImg(photoBefore, fBefore, beforeUrl);
+        if (!resBefore.ok) {
+          alert(`Fotku PŘED dárky se nepodařilo načíst (${resBefore.reason}).`);
           return;
         }
         modeLabel.textContent = 'PHOTO CAM • 1080p';
@@ -755,9 +768,9 @@
       }
 
       if (hasPhotoAfter) {
-        const okAfter = await loadImageSafe(photoAfter, afterUrl);
-        if (!okAfter) {
-          alert('Fotku PO dárkách se na mobilu nepodařilo načíst. Zkuste běžné JPG nebo menší rozlišení.');
+        const resAfter = await loadFileIntoImg(photoAfter, fAfter, afterUrl);
+        if (!resAfter.ok) {
+          alert(`Fotku PO dárkách se nepodařilo načíst (${resAfter.reason}).`);
           return;
         }
       }
