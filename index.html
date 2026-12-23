@@ -232,11 +232,11 @@
     <div class="grid-2">
       <div class="field">
         <label>4. Rušení po (s):</label>
-        <input type="number" id="triggerSec" value="10" min="1">
+        <input type="number" id="triggerSec" value="180" min="1">
       </div>
       <div class="field">
         <label>5. Délka rušení (s):</label>
-        <input type="number" id="degradeSec" value="4" min="1">
+        <input type="number" id="degradeSec" value="10" min="1">
       </div>
       <div class="field">
         <label>6. Zvonek po výpadku za (s):</label>
@@ -244,7 +244,7 @@
       </div>
       <div class="field">
         <label>7. Doba zvonění (s):</label>
-        <input type="number" id="bellDurationSec" value="10" min="1">
+        <input type="number" id="bellDurationSec" value="11" min="1">
       </div>
       <div class="field">
         <label>8. Odzrnění po zvonku za (s):</label>
@@ -252,7 +252,7 @@
       </div>
       <div class="field">
         <label>9. Délka odzrňování (s):</label>
-        <input type="number" id="revealSec" value="5" min="1">
+        <input type="number" id="revealSec" value="20" min="1">
       </div>
     </div>
 
@@ -528,7 +528,7 @@
     stopBellSequence();
     ensureAudioCtx();
     bellActive = true;
-    const durationMs = Math.max(1, parseInt(bellDurationSec.value, 10) || 10) * 1000;
+    const durationMs = Math.max(1, parseInt(bellDurationSec.value, 10) || 11) * 1000;
 
     if (!bellAudio.src) bellAudio.src = 'zvonek.mp3';
     bellAudio.loop = true;
@@ -701,7 +701,6 @@
       recordCtx.fillRect(0, 0, cw, ch);
     }
 
-    // Jednoduchý HUD do záznamu
     recordCtx.fillStyle = '#fff';
     recordCtx.font = 'bold 24px "Courier New", monospace';
     recordCtx.textAlign = 'left';
@@ -782,7 +781,7 @@
     clearTimeout(jamTimerId);
     clearInterval(degradeIntervalId);
 
-    const durationSec = Math.max(1, parseInt(degradeSec.value, 10) || 4);
+    const durationSec = Math.max(1, parseInt(degradeSec.value, 10) || 10);
     const startTime = performance.now();
     const target = activeBeforeEl();
 
@@ -838,7 +837,7 @@
     startStaticAudio(0.24);
 
     const bellDelayMs = Math.max(0, parseInt(bellDelaySec.value, 10) || 0) * 1000;
-    const bellDurMs = Math.max(1, parseInt(bellDurationSec.value, 10) || 10) * 1000;
+    const bellDurMs = Math.max(1, parseInt(bellDurationSec.value, 10) || 11) * 1000;
     const revealDelayMs = Math.max(0, parseInt(revealDelaySec.value, 10) || 0) * 1000;
 
     bellStartTimerId = setTimeout(() => {
@@ -877,7 +876,7 @@
     noiseCanvas.style.opacity = '1';
     drawNoise();
 
-    const durationSec = Math.max(1, parseInt(revealSec.value, 10) || 5);
+    const durationSec = Math.max(1, parseInt(revealSec.value, 10) || 20);
     const startTime = performance.now();
 
     revealIntervalId = setInterval(() => {
@@ -1020,7 +1019,7 @@
         document.documentElement.requestFullscreen().catch(() => {});
       }
 
-      const ms = Math.max(1, parseInt(triggerSec.value, 10) || 10) * 1000;
+      const ms = Math.max(1, parseInt(triggerSec.value, 10) || 180) * 1000;
       jamTimerId = setTimeout(startDegradation, ms);
     } finally {
       startBtn.disabled = false;
@@ -1046,7 +1045,7 @@
       else startRecording();
     } else if (k === 'r') {
       resetJam();
-      const ms = Math.max(1, parseInt(triggerSec.value, 10) || 10) * 1000;
+      const ms = Math.max(1, parseInt(triggerSec.value, 10) || 180) * 1000;
       jamTimerId = setTimeout(startDegradation, ms);
     } else if (e.key === 'Escape') {
       stopAndSaveRecording();
