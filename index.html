@@ -244,7 +244,7 @@
       </div>
       <div class="field">
         <label>7. Doba zvonění (s):</label>
-        <input type="number" id="bellDurationSec" value="11" min="1">
+        <input type="number" id="bellDurationSec" value="12" min="1">
       </div>
       <div class="field">
         <label>8. Odzrnění po zvonku za (s):</label>
@@ -528,7 +528,7 @@
     stopBellSequence();
     ensureAudioCtx();
     bellActive = true;
-    const durationMs = Math.max(1, parseInt(bellDurationSec.value, 10) || 11) * 1000;
+    const durationMs = Math.max(1, parseInt(bellDurationSec.value, 10) || 12) * 1000;
 
     if (!bellAudio.src) bellAudio.src = 'zvonek.mp3';
     bellAudio.loop = true;
@@ -837,7 +837,7 @@
     startStaticAudio(0.24);
 
     const bellDelayMs = Math.max(0, parseInt(bellDelaySec.value, 10) || 0) * 1000;
-    const bellDurMs = Math.max(1, parseInt(bellDurationSec.value, 10) || 11) * 1000;
+    const bellDurMs = Math.max(1, parseInt(bellDurationSec.value, 10) || 12) * 1000;
     const revealDelayMs = Math.max(0, parseInt(revealDelaySec.value, 10) || 0) * 1000;
 
     bellStartTimerId = setTimeout(() => {
